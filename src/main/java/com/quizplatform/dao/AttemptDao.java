@@ -1,10 +1,14 @@
 package com.quizplatform.dao;
-import com.quizplatform.model.QuizAttempt; import org.springframework.jdbc.core.JdbcTemplate; import org.springframework.stereotype.Repository; import java.util.*;
+import com.quizplatform.model.AnswerReviewItem; import com.quizplatform.model.QuizAttempt; import org.springframework.jdbc.core.JdbcTemplate; import org.springframework.jdbc.support.GeneratedKeyHolder; import org.springframework.stereotype.Repository; import java.sql.Statement; import java.util.*;
 /** Stores quiz attempts, submitted answers, and report/result data. */
 @Repository public class AttemptDao {
  private final JdbcTemplate jdbc;public AttemptDao(JdbcTemplate jdbc){this.jdbc=jdbc;}
  /** Creates an attempt and returns its database-generated ID. */
- public long create(long quiz,long user,String status){jdbc.update("INSERT INTO quiz_attempts(quiz_id,participant_id,status) VALUES(?,?,?)",quiz,user,status);return jdbc.queryForObject("SELECT LAST_INSERT_ID()",Long.class);}
+ public long create(long quiz,long user,String status){
+  GeneratedKeyHolder keys=new GeneratedKeyHolder();
+  jdbc.update(connection->{var statement=connection.prepareStatement("INSERT INTO quiz_attempts(quiz_id,participant_id,status) VALUES(?,?,?)",Statement.RETURN_GENERATED_KEYS);statement.setLong(1,quiz);statement.setLong(2,user);statement.setString(3,status);return statement;},keys);
+  return Objects.requireNonNull(keys.getKey(),"Database did not return an attempt ID").longValue();
+ }
  /** Saves one participant's selected option and the points awarded for it. */
  public void answer(long attempt,long question,String choice,boolean correct,int awarded){jdbc.update("INSERT INTO answers(attempt_id,question_id,selected_option,is_correct,points_awarded) VALUES(?,?,?,?,?)",attempt,question,choice,correct,awarded);}
  /** Records the final score, status, and submission time for an attempt. */
@@ -22,6 +26,23 @@ import com.quizplatform.model.QuizAttempt; import org.springframework.jdbc.core.
  public Optional<QuizAttempt> find(long id){return jdbc.query(Q+" WHERE id=?",(r,n)->map(r),id).stream().findFirst();}
  /** Locks an attempt row while its surrounding transaction processes it. */
  public Optional<QuizAttempt> findForUpdate(long id){return jdbc.query(Q+" WHERE id=? FOR UPDATE",(r,n)->map(r),id).stream().findFirst();}
+ /** Returns submitted response details only for questions belonging to that attempt's quiz. */
+ public List<AnswerReviewItem> reviewAnswers(long attemptId){
+  String sql="SELECT q.id question_id,q.question_text,q.option_a,q.option_b,q.option_c,q.option_d,"
+    +"a.selected_option,a.is_correct,a.points_awarded,q.correct_option,q.points maximum_points "
+    +"FROM quiz_attempts qa JOIN answers a ON a.attempt_id=qa.id "
+    +"JOIN questions q ON q.id=a.question_id AND q.quiz_id=qa.quiz_id "
+    +"WHERE qa.id=? AND qa.status='SUBMITTED' ORDER BY q.id";
+  return jdbc.query(sql,(r,n)->new AnswerReviewItem(r.getLong("question_id"),r.getString("question_text"),
+    r.getString("option_a"),r.getString("option_b"),r.getString("option_c"),r.getString("option_d"),
+    r.getString("selected_option"),r.getString("correct_option"),r.getBoolean("is_correct"),
+    r.getInt("points_awarded"),r.getInt("maximum_points")),attemptId);
+ }
+ /** Checks whether any attempt has ever been created for the quiz. */
+ public boolean hasAnyForQuiz(long quizId){
+  Boolean exists=jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM quiz_attempts WHERE quiz_id=?)",Boolean.class,quizId);
+  return Boolean.TRUE.equals(exists);
+ }
  /** Returns attempt information across all quizzes for administrative reports. */
  public List<Map<String,Object>> report(){return jdbc.queryForList("SELECT qa.id attempt_id,q.title quiz_title,u.name participant,qa.score,qa.total_points,qa.status,qa.started_at,qa.submitted_at FROM quiz_attempts qa JOIN quizzes q ON q.id=qa.quiz_id JOIN users u ON u.id=qa.participant_id ORDER BY qa.started_at DESC");}
  /** Returns attempts for quizzes owned by the specified creator. */

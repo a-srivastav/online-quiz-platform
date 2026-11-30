@@ -12,7 +12,13 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** Verifies that seeded accounts can authenticate using their shared demo password. */
@@ -35,5 +41,56 @@ class AuthServiceTest {
 
         // The demo password must authenticate every role and preserve each account's role.
         accounts.forEach((email, expected) -> assertEquals(expected.getRole(), auth.login(email, "password").getRole()));
+    }
+
+    @Test
+    void registrationRejectsNullBlankAndOverlongFields() {
+        UserDao users = mock(UserDao.class);
+        AuthService auth = new AuthService(users, new BCryptPasswordEncoder());
+
+        assertThrows(IllegalArgumentException.class, () -> auth.register(null, "a@example.com", "password", "PARTICIPANT"));
+        assertThrows(IllegalArgumentException.class, () -> auth.register(" ", "a@example.com", "password", "PARTICIPANT"));
+        assertThrows(IllegalArgumentException.class, () -> auth.register("A".repeat(121), "a@example.com", "password", "PARTICIPANT"));
+        assertThrows(IllegalArgumentException.class, () -> auth.register("Ada", null, "password", "PARTICIPANT"));
+        assertThrows(IllegalArgumentException.class, () -> auth.register("Ada", "bad..email@example.com", "password", "PARTICIPANT"));
+        assertThrows(IllegalArgumentException.class, () -> auth.register("Ada", "a".repeat(181) + "@example.com", "password", "PARTICIPANT"));
+        verify(users, never()).create(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void registrationRejectsBlankShortAndOverlongPasswordsAndNullRoles() {
+        UserDao users = mock(UserDao.class);
+        AuthService auth = new AuthService(users, new BCryptPasswordEncoder());
+
+        assertThrows(IllegalArgumentException.class, () -> auth.register("Ada", "ada@example.com", null, "PARTICIPANT"));
+        assertThrows(IllegalArgumentException.class, () -> auth.register("Ada", "ada@example.com", "        ", "PARTICIPANT"));
+        assertThrows(IllegalArgumentException.class, () -> auth.register("Ada", "ada@example.com", "short", "PARTICIPANT"));
+        assertThrows(IllegalArgumentException.class, () -> auth.register("Ada", "ada@example.com", "é".repeat(37), "PARTICIPANT"));
+        assertThrows(IllegalArgumentException.class, () -> auth.register("Ada", "ada@example.com", "password", null));
+        verify(users, never()).create(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void registrationNormalizesEmailAndStoresAHash() {
+        UserDao users = mock(UserDao.class);
+        when(users.findByEmail("ada@example.com")).thenReturn(Optional.empty());
+        AuthService auth = new AuthService(users, new BCryptPasswordEncoder());
+
+        auth.register(" Ada ", "ADA@EXAMPLE.COM", "password", "CREATOR");
+
+        org.mockito.ArgumentCaptor<String> passwordHash = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(users).create(eq("Ada"), eq("ada@example.com"), passwordHash.capture(), eq("CREATOR"));
+        assertTrue(new BCryptPasswordEncoder().matches("password", passwordHash.getValue()));
+    }
+
+    @Test
+    void loginRejectsNullAndMalformedInputsWithGenericMessage() {
+        UserDao users = mock(UserDao.class);
+        AuthService auth = new AuthService(users, new BCryptPasswordEncoder());
+
+        assertEquals("Email or password is incorrect.", assertThrows(IllegalArgumentException.class, () -> auth.login(null, "password")).getMessage());
+        assertEquals("Email or password is incorrect.", assertThrows(IllegalArgumentException.class, () -> auth.login("bad..email@example.com", "password")).getMessage());
+        assertEquals("Email or password is incorrect.", assertThrows(IllegalArgumentException.class, () -> auth.login("ada@example.com", null)).getMessage());
+        verify(users, never()).findByEmail(anyString());
     }
 }

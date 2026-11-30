@@ -1,0 +1,39 @@
+<!doctype html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Answer review | QuizHub</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<header th:replace="~{fragments/nav :: nav}"></header>
+<main class="page narrow">
+    <div class="page-heading">
+        <div>
+            <span class="eyebrow">SUBMITTED ANSWERS</span>
+            <h1>Answer review</h1>
+            <p class="muted" th:text="${quizTitle}">Quiz title</p>
+        </div>
+    </div>
+    <div class="notice" th:if="${answerReview.isEmpty()}">No answer details are available for this attempt.</div>
+    <article class="review-card" th:each="item,stat : ${answerReview}">
+        <div class="review-title">
+            <span class="question-number" th:text="${stat.count}">1</span>
+            <h2 th:text="${item.questionText}">Question text</h2>
+        </div>
+        <div class="review-answers">
+            <p><strong>Your answer</strong><span th:text="${item.selectedAnswerText}">Not answered</span></p>
+            <p><strong>Correct answer</strong><span th:text="${item.correctAnswerText}">Correct answer</span></p>
+        </div>
+        <div class="review-footer">
+            <span th:class="${item.correct ? 'review-status correct' : 'review-status incorrect'}"
+                  th:text="${item.correct ? 'Correct' : 'Incorrect'}">Incorrect</span>
+            <strong th:text="${item.marksAwarded + ' / ' + item.maximumMarks + ' marks'}">0 / 1 marks</strong>
+        </div>
+    </article>
+    <p><a class="text-link" th:href="@{/results/{id}(id=${attemptId})}">Back to result</a></p>
+</main>
+<footer>QuizHub · Review submitted answers</footer>
+</body>
+</html>
