@@ -1,65 +1,46 @@
 # Online Quiz Management System
 
-A beginner-friendly B.Tech CSE web application for creating quizzes, taking timed multiple-choice tests, and reviewing results. It uses server-rendered Thymeleaf pages and a layered Spring JDBC architecture backed by MySQL.
+A server-rendered quiz platform for creating quizzes, taking timed multiple-choice tests, and reviewing results. The application uses Java 21, Spring Boot 3.3.5, Maven, Thymeleaf, Spring JDBC, and MySQL.
 
 ## Features
 
-- Session-based login/logout and BCrypt password hashing.
-- Three roles: administrator, quiz creator, and participant.
-- Creators can create quizzes, add/edit/delete questions, publish/unpublish quizzes, and view participant scores.
-- Participants can browse published quizzes, take timed attempts, submit answers, view results, and review attempt history.
-- Administrators can view user accounts, quizzes, and attempt reports.
-- Parameterized `JdbcTemplate` SQL operations for CRUD and reports.
-- Quiz submission writes the attempt answers, final score/status, and result row inside one `@Transactional` service method. A database failure rolls the transaction back.
-- A background `ScheduledExecutorService` tracks open attempts in a `ConcurrentHashMap`. When a timer expires it safely changes an in-progress attempt to `EXPIRED`. The browser timer submits the form when time runs out; server timer expiration still applies when a browser is closed. The scheduler is shut down when the application stops.
-
-## Technology stack
-
-- Java 21, Spring Boot 3.3.5, Maven
-- Spring MVC, Thymeleaf, HTML, CSS, minimal JavaScript
-- Spring JDBC (`JdbcTemplate`) and MySQL Connector/J
-- MySQL 8+
-- JUnit 5 / Spring Boot Test
-
-The app intentionally does not use React, Spring Data JPA, Hibernate, MongoDB, Firebase, or Supabase.
+- Session-based login and logout with BCrypt password hashing and three roles: administrator, creator, and participant.
+- Successful login rotates the HTTP session ID while retaining the authenticated user session.
+- Creators can create quizzes, manage questions, publish quizzes, and review participant scores.
+- Participants can browse published quizzes, start timed attempts, submit answers, view results, and review attempt history.
+- After submission, participants can review each question, their selected answer, the correct answer, correctness, and marks awarded. Participants can review only their own attempts; creators can review attempts for their quizzes, and administrators follow the existing result access rules.
+- Existing questions become read-only for editing and deletion as soon as a quiz has any attempt. This preserves answer-review accuracy without a schema change; creators may still add new questions.
+- Administrators can view account summaries, quizzes, and attempt reports. Password hashes are not selected for or passed to the admin dashboard.
+- Parameterized JDBC queries and generated database keys for newly inserted users, quizzes, and attempts.
+- Validation for registration, quiz, and question inputs; safe page responses for common errors.
+- CSRF protection for state-changing HTTP requests. Authentication remains session-based and role checks remain in the application; Spring Security form login, HTTP Basic, and its logout handler are disabled.
+- Quiz start is a POST operation. Creator quiz ownership and participant attempt ownership are checked before protected operations.
+- Quiz answer and result writes run in a transaction. Timer scheduling and cancellation happen only after the associated transaction commits.
 
 ## Architecture
 
 `Thymeleaf page → Controller → Service → DAO → JdbcTemplate → MySQL`
 
 - `controller`: HTTP routes, form handling, and role-aware pages.
-- `service`: authentication, quiz workflow, and scoring rules.
-- `dao`: parameterized SQL and row mapping.
-- `model`: encapsulated quiz/user domain objects.
-- `thread`: safe expiration scheduling for timed attempts.
-- `config`: password encoder bean.
+- `service`: authentication, quiz workflow, validation, and scoring.
+- `dao`: parameterized SQL, generated-key retrieval, and row mapping.
+- `model`: user, quiz, question, attempt, and safe user-summary objects.
+- `thread`: timed attempt expiration scheduling.
+- `config`: password encoding and web security/CSRF configuration.
 - `util`: session role checks.
-- `exception`: meaningful domain exceptions.
-
-### OOP and Java concepts used
-
-- `User` is abstract. `Admin`, `QuizCreator`, and `Participant` inherit identity fields and override `getRole()`. DAO row mapping creates the appropriate subtype; controllers use polymorphism to select dashboards.
-- `QuizService` and `ScoringService` define contracts with concrete service implementations.
-- Models keep fields private and expose constructors, getters, and setters.
-- `List<Question>`, `List<Quiz>`, and `Map<Long, String>` represent quiz contents and question-id-to-choice submissions. DAOs return typed lists; submitted choices are validated before scoring.
-- Parameterized queries pass user input separately from SQL text (`?` placeholders). This prevents SQL injection by keeping data separate from executable SQL.
-- `@Transactional` groups answer inserts, score update, and result insert into one all-or-nothing database transaction.
-- `QuizAttemptTimerService` uses a single scheduled worker and `ConcurrentHashMap` so active timeout tasks can be registered/cancelled safely. A synchronized expiration operation avoids races for a given timer callback; the SQL status condition also ensures only in-progress attempts expire.
+- `exception`: domain exceptions and safe HTTP error responses.
 
 ## Database setup
 
-Install and start MySQL Server, then open MySQL Workbench and connect to your local server.
+Install and start MySQL 8 or later. Execute `database/schema.sql` and then `database/seed.sql` in MySQL Workbench or with the MySQL client. The schema script creates the `quiz_platform` database and required tables. The seed script creates demo users and a sample quiz; do not rerun it against a database where you do not want its seed data applied.
 
-1. Choose **File → Open SQL Script…** and open `database/schema.sql` from this project.
-2. Click the lightning-bolt **Execute** button. This creates the `quiz_platform` database and its six tables: `users`, `quizzes`, `questions`, `quiz_attempts`, `answers`, and `results`.
-3. Open `database/seed.sql` the same way and execute it. It creates sample accounts, one Java/OOP quiz, and four questions. It can be run again without duplicating those rows.
-4. In Workbench, refresh the **SCHEMAS** panel and confirm `quiz_platform` is present.
+Configure these environment variables for the application:
 
-Set `QUIZ_DB_URL` to the JDBC URL for that schema. Use a MySQL account with permission to read/write the tables. All three database settings are required; the application does not contain fallback credentials. A suitable URL is `jdbc:mysql://localhost:3306/quiz_platform?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC`.
+- `QUIZ_DB_URL`, such as `jdbc:mysql://localhost:3306/quiz_platform?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC`
+- `QUIZ_DB_USER`
+- `QUIZ_DB_PASSWORD`
 
-### Windows environment variables
-
-In PowerShell, for the current terminal session (replace the sample password with your MySQL user's password):
+PowerShell, for the current terminal session (replace the sample values locally):
 
 ```powershell
 $env:QUIZ_DB_URL = "jdbc:mysql://localhost:3306/quiz_platform?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
@@ -67,99 +48,73 @@ $env:QUIZ_DB_USER = "root"
 $env:QUIZ_DB_PASSWORD = "your_mysql_password"
 ```
 
-To save them for future terminals, use Windows Command Prompt as your user account:
+Keep real credentials out of source control. No fallback database credentials are configured in the application.
 
-```bat
-setx QUIZ_DB_URL "jdbc:mysql://localhost:3306/quiz_platform?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
-setx QUIZ_DB_USER "root"
-setx QUIZ_DB_PASSWORD "your_mysql_password"
-```
+## Run and test
 
-Open a new terminal after `setx`. Avoid committing real credentials. The `.gitignore` excludes `.env` and common IDE/build files.
-
-## Run the application
-
-Install Maven 3.9+ and confirm `mvn -version` works. From the project folder, with the three environment variables set in that terminal, run:
+With JDK 21, Maven 3.9+, MySQL running, and the three database variables set in the current terminal:
 
 ```powershell
+mvn clean test
 mvn spring-boot:run
 ```
 
-Open **http://localhost:8080** in your browser.
-
-To run tests and package a jar:
+If Maven needs a user-home override for its local repository, set it for the current PowerShell process before running Maven:
 
 ```powershell
-mvn test
-mvn clean package
+$env:JAVA_TOOL_OPTIONS = '-Duser.home=C:\Users\Anant'
+mvn clean test
 ```
 
-## Sample accounts
+Open <http://localhost:8080>. The automated suite runs with `mvn clean test`; it includes unit and MVC/security regression tests and does not replace a live MySQL/browser smoke test. Manual verification steps are listed below.
 
-All three seeded accounts use the demo password **`password`**. The database stores a BCrypt hash, not the plain password. Change demo credentials before any real deployment.
+## Demo accounts
+
+The seed script creates local classroom demo accounts. Ask the project owner for their shared demo password; do not use these accounts outside local development.
 
 | Role | Email |
 |---|---|
 | Admin | `admin@quizplatform.local` |
-| Quiz creator | `creator@quizplatform.local` |
+| Creator | `creator@quizplatform.local` |
 | Participant | `participant@quizplatform.local` |
 
-The password is deliberately simple for a local classroom demo. The register page requires new user passwords to be at least eight characters.
+These are local classroom demo credentials. Use private credentials for any non-demo deployment.
 
-## Project structure
+## Automated test coverage
 
-```text
-online-quiz-platform/
-├── database/
-│   ├── schema.sql
-│   └── seed.sql
-├── src/
-│   ├── main/java/com/quizplatform/
-│   │   ├── controller/
-│   │   ├── model/
-│   │   ├── dao/
-│   │   ├── service/
-│   │   ├── util/
-│   │   ├── exception/
-│   │   ├── thread/
-│   │   └── config/
-│   ├── main/resources/
-│   │   ├── static/css/
-│   │   ├── static/js/
-│   │   ├── templates/
-│   │   └── application.properties
-│   └── test/java/com/quizplatform/
-├── pom.xml
-└── README.md
-```
+The current automated suite executes **60 tests** with `mvn clean test`:
 
-## Testing checklist
+| Category | Tests | What they verify |
+|---|---:|---|
+| Unit tests | 19 | User roles, scoring, authentication validation, successful and rejected quiz submission, submitted-answer review state/marks, timer expiry/cancellation, and post-commit/rollback timer callbacks. |
+| MVC/controller tests | 35 | CSRF, session rotation, registration and quiz/question validation, role and ownership restrictions including answer-review access, question locks after attempts, missing resources, invalid identifiers, and safe HTTP error responses. |
+| DAO tests | 6 | Generated-key handling for user, quiz, and attempt inserts, the safe user-summary SQL projection, attempt/quiz scoped answer-review query, and attempt existence lookup. |
+| Integration tests | 0 | No automated test currently runs against a database. |
 
-- Run `mvn test`; scoring and role-polymorphism unit tests should pass.
-- Start MySQL, execute both SQL scripts, set environment variables, and launch with `mvn spring-boot:run`.
-- Log in as each sample role and verify its dashboard and allowed actions.
-- As a creator, create a quiz, add/edit/delete questions, publish it, and review attempt reports.
-- As a participant, take the sample quiz, submit correct/incorrect answers, and review score/history.
-- Leave a quiz open until its limit expires; verify it is marked `EXPIRED` in `quiz_attempts`.
-- Try opening creator/admin routes as a participant and verify access is refused.
-- Stop MySQL during a submission in a local test database and check that submission writes roll back together.
+The MVC tests use MockMvc with mocked application services/DAOs, except registration validation, which uses the real `AuthService` with a mocked `UserDao`. DAO tests mock `JdbcTemplate` and `KeyHolder`. Unit tests use mocks where they cross service boundaries. Timer tests use a controlled scheduler and test transaction manager so they do not wait for a quiz timeout. The suite does not currently measure code coverage or verify SQL against MySQL. Review tests verify that correct answers are returned only for submitted attempts, unanswered questions display as unanswered, role-based access is enforced before service retrieval, and active quiz HTML contains no correctness metadata.
 
-## Common problems and fixes
+Run the full suite with `mvn clean test`. The count above reflects the latest successful full-suite run and should be updated when tests are added or removed.
 
-- **`mvn` is not recognized:** install Apache Maven, add its `bin` directory to `PATH`, open a new terminal, and check `mvn -version`.
-- **Communications link failure:** start MySQL Server and confirm host/port in `QUIZ_DB_URL`.
-- **Access denied for user:** verify `QUIZ_DB_USER` / `QUIZ_DB_PASSWORD` and MySQL grants.
-- **Unknown database/table:** execute `schema.sql` first and `seed.sql` second in Workbench.
-- **Login fails for seed accounts:** use the documented lowercase demo password `password`; rerun `seed.sql` if the seed hash was changed.
-- **Port 8080 already in use:** stop the other process or change `server.port` in `application.properties`.
-- **Java version error:** install/select JDK 21 and check `java -version`.
+## Manual runtime verification
 
-## Viva explanation points
+Manual MySQL/browser runtime verification is separate from, and is not included in, the 60 automated tests. Live checks have exercised demo-role dashboards, quiz and question creation, publication, attempt submission and scoring, answer review, history/report views, and server-side expiration against a configured MySQL instance. Automated MySQL integration tests are not present; the DAO tests mock `JdbcTemplate` and do not connect to MySQL.
 
-1. Explain MVC layers and how a browser request flows through controller, service, DAO, JDBC, and MySQL.
-2. Show prepared/parameterized SQL in a DAO and explain its role in SQL injection prevention.
-3. Explain `User` inheritance and `getRole()` overriding, and the service interfaces.
-4. Explain how answer choices are represented as `Map<Long, String>` and quiz records as typed `List` collections.
-5. Explain the timer worker, `ConcurrentHashMap`, cancellation on submission, and safe expiration update.
-6. Explain how `@Transactional` keeps answer rows, attempt totals/status, and result rows consistent.
-7. Explain BCrypt password hashing and session-based role checks.
+Manual application checks require a configured MySQL instance and browser:
+
+1. Sign in with each demo role and confirm the appropriate dashboard loads.
+2. As a creator, create a quiz, add/edit/delete questions before attempts, and publish it. After any attempt exists, verify existing questions show as locked and direct edit/delete requests are rejected; adding a new question remains available.
+3. As a participant, start a quiz, submit a mix of correct, incorrect, and unanswered responses, open the result, and select **Review answers**. Confirm the selected/correct answers, correctness state, and marks are shown only after submission. Confirm that visiting a quiz start URL with GET does not create an attempt.
+4. Try role-restricted pages and another creator's quiz/question/attempt URLs; access should be denied or the resource should appear unavailable.
+5. Leave an attempt open until its time expires and confirm it reaches the expired state.
+
+## Common setup issues
+
+- `mvn` is not recognized: install Maven and add its `bin` folder to `PATH`.
+- Database connection fails: start MySQL and verify the host/port, database name, username, and password in the environment variables.
+- Unknown database/table: execute `schema.sql` before starting the application.
+- Port 8080 is occupied: stop the process using it or set another `server.port` locally.
+- Java version mismatch: select JDK 21 and check `java -version`.
+
+## Viva topics
+
+Explain the MVC/DAO request flow, parameterized SQL, BCrypt, session-based role checks, CSRF tokens, generated keys, transaction boundaries, post-commit timer behavior, and how answer choices are scored and stored.

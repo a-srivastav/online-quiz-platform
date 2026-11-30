@@ -1,15 +1,79 @@
 package com.quizplatform.controller;
-import com.quizplatform.util.SessionAuth; import jakarta.servlet.http.HttpSession; import org.springframework.ui.Model; import org.springframework.web.bind.annotation.*;
+
 import com.quizplatform.exception.QuizNotFoundException;
+import com.quizplatform.util.SessionAuth;
+import jakarta.servlet.http.HttpSession;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.http.HttpStatus;
+import org.springframework.ui.Model;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.annotation.ControllerAdvice;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+
 import java.util.NoSuchElementException;
-/** Converts application exceptions into suitable login redirects or error pages. */
-@ControllerAdvice public class GlobalExceptionHandler {
- /** Sends unauthenticated users to the login page. */
- @ExceptionHandler(SessionAuth.UnauthenticatedException.class) public String unauthenticated(){return "redirect:/login";}
- /** Shows a forbidden response when a logged-in user lacks the required access. */
- @ExceptionHandler({SessionAuth.ForbiddenException.class,SecurityException.class}) @ResponseStatus(org.springframework.http.HttpStatus.FORBIDDEN) public String forbidden(Model m,HttpSession s){SessionAuth.addUser(m,s);m.addAttribute("message","You do not have permission to open this page.");return "error";}
- /** Shows expected validation, state, or missing-record errors to the user. */
- @ExceptionHandler({IllegalArgumentException.class,IllegalStateException.class,NoSuchElementException.class,QuizNotFoundException.class}) @ResponseStatus(org.springframework.http.HttpStatus.BAD_REQUEST) public String problem(Exception e,Model m,HttpSession s){SessionAuth.addUser(m,s);m.addAttribute("message",e.getMessage()==null?"Something went wrong while handling your request.":e.getMessage());return "error";}
- /** Provides a generic error page for exceptions not handled more specifically. */
- @ExceptionHandler(Exception.class) @ResponseStatus(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR) public String unexpected(Model m,HttpSession s){SessionAuth.addUser(m,s);m.addAttribute("message","An unexpected error occurred. Please try again.");return "error";}
+
+/** Converts expected application errors into safe page responses. */
+@ControllerAdvice
+public class GlobalExceptionHandler {
+    @ExceptionHandler(SessionAuth.UnauthenticatedException.class)
+    public String unauthenticated() {
+        return "redirect:/login";
+    }
+
+    @ExceptionHandler({SessionAuth.ForbiddenException.class, SecurityException.class})
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    public String forbidden(Model model, HttpSession session) {
+        SessionAuth.addUser(model, session);
+        model.addAttribute("message", "You do not have permission to open this page.");
+        return "error";
+    }
+
+    @ExceptionHandler({QuizNotFoundException.class, NoSuchElementException.class, EmptyResultDataAccessException.class})
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public String notFound(Model model, HttpSession session) {
+        SessionAuth.addUser(model, session);
+        model.addAttribute("message", "The requested resource was not found.");
+        return "error";
+    }
+
+    @ExceptionHandler({IllegalArgumentException.class, IllegalStateException.class})
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public String invalidRequest(Exception exception, Model model, HttpSession session) {
+        SessionAuth.addUser(model, session);
+        model.addAttribute("message", safeMessage(exception.getMessage()));
+        return "error";
+    }
+
+    @ExceptionHandler({MethodArgumentTypeMismatchException.class, MissingServletRequestParameterException.class})
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public String invalidFormValue(Model model, HttpSession session) {
+        SessionAuth.addUser(model, session);
+        model.addAttribute("message", "Please check the submitted values and try again.");
+        return "error";
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    @ResponseStatus(HttpStatus.METHOD_NOT_ALLOWED)
+    public String methodNotAllowed(Model model, HttpSession session) {
+        SessionAuth.addUser(model, session);
+        model.addAttribute("message", "That request method is not supported for this page.");
+        return "error";
+    }
+
+    @ExceptionHandler(Exception.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    public String unexpected(Model model, HttpSession session) {
+        SessionAuth.addUser(model, session);
+        model.addAttribute("message", "An unexpected error occurred. Please try again.");
+        return "error";
+    }
+
+    private String safeMessage(String message) {
+        return message == null || message.isBlank()
+                ? "Please check the submitted values and try again."
+                : message;
+    }
 }
